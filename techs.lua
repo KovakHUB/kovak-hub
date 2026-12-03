@@ -1,19 +1,11 @@
--- Kovak HUB v14 - Techs
+-- Kovak HUB v15 - Techs
+-- Todas as técnicas de dash com timing configurável, detecção de animação
+-- e sistema de auto-tech.
 
 local K = shared.Kovak
 if not K then return {} end
 local S = {}
 local running = false
-
-local UPPERCUT_ANIMS = {
-    ["rbxassetid://10503381238"] = true,
-    ["rbxassetid://13379003796"] = true,
-}
-
-local LETHAL_ANIMS = {
-    ["rbxassetid://13294471966"] = true,
-    ["rbxassetid://10469630950"] = true,
-}
 
 local function guard(fn)
     if running then return end
@@ -22,29 +14,7 @@ local function guard(fn)
     running = false
 end
 
-local function hookAnimations(char)
-    local hum = char:WaitForChild("Humanoid")
-    hum.AnimationPlayed:Connect(function(track)
-        local animId = track.Animation.AnimationId
-        if UPPERCUT_ANIMS[animId] then
-            K.didUppercut = true
-            task.delay(0.6, function() K.didUppercut = false end)
-        end
-        if LETHAL_ANIMS[animId] then
-            K.didLethal = true
-            task.delay(0.5, function() K.didLethal = false end)
-        end
-    end)
-end
-
-function S.initAnimHook()
-    if K.LocalPlayer.Character then hookAnimations(K.LocalPlayer.Character) end
-    K.LocalPlayer.CharacterAdded:Connect(function(c)
-        task.wait(1)
-        hookAnimations(c)
-    end)
-end
-
+-- ==================== TECHS BÁSICAS ====================
 function S.Oreo()
     guard(function()
         for _ = 1, 3 do K.m1() K.techWait(K.CFG.OreoStart) end
@@ -84,14 +54,14 @@ end
 
 function S.Micro()
     guard(function()
-        K.dash("side") K.techWait(0.05)
+        K.dash("side") K.techWait(K.CFG.MicroDashDelay)
         K.m1() K.techWait(0.08)
     end)
 end
 
 function S.Backdash()
     guard(function()
-        K.dash("back") K.techWait(0.06)
+        K.dash("back") K.techWait(K.CFG.BackdashDelay)
         K.m1() K.techWait(0.1)
     end)
 end
@@ -163,9 +133,33 @@ function S.TrueM1Reset()
     end)
 end
 
-task.spawn(function()
-    task.wait(2)
-    S.initAnimHook()
-end)
+-- ==================== AUTO-TECH ====================
+local autoTechConn = nil
+function S.startAutoUppercutTech()
+    if autoTechConn then autoTechConn:Disconnect() end
+    autoTechConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.AutoUppercutTech then return end
+        if K.didUppercut and not running then
+            local enemy = K.closestEnemy(12)
+            if enemy then
+                task.delay(0.08, function()
+                    K.fireQ()
+                    S.Oreo()
+                end)
+            end
+        end
+    end)
+end
+
+function S.stopAutoUppercutTech()
+    if autoTechConn then autoTechConn:Disconnect() autoTechConn = nil end
+end
+
+-- ==================== CONFIGURAÇÕES ====================
+function S.setOreoStart(v) K.CFG.OreoStart = v end
+function S.setOreoWait(v) K.CFG.OreoWait = v end
+function S.setKingDelay(v) K.CFG.KingDelay = v end
+function S.setSupaDelay(v) K.CFG.SupaDelay = v end
+function S.setTechDelayMul(v) K.CFG.TechDelayMul = v end
 
 return S

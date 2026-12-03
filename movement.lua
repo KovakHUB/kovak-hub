@@ -1,118 +1,333 @@
--- Kovak HUB v14 - Movement
+-- Kovak HUB v15 - Combat
+-- Sistema completo de combate com aimbot, kill aura, defesa automática,
+-- instinto, combo, hitbox, desync, autofarm e priorização de alvos.
 
 local K = shared.Kovak
 if not K then return {} end
 local S = {}
 
-function S.applySpeed()
-    if S.speedConn then S.speedConn:Disconnect() end
-    if not K.CFG.SpeedOn then
-        local h = K.getHum()
-        if h then h.WalkSpeed = 16 end
-        return
+-- ==================== TARGETING ====================
+local function getBestTarget(mode, range)
+    if mode == "Lowest HP" then
+        return K.getLowestHpEnemy(range)
+    elseif mode == "Closest" then
+        return K.closestEnemy(range)
     end
-    S.speedConn = K.Services.RunService.Heartbeat:Connect(function()
-        local h = K.getHum()
-        if not h or not K.CFG.SpeedOn then return end
-        if math.abs(h.WalkSpeed - K.CFG.Speed) > 0.5 then
-            h.WalkSpeed = K.CFG.Speed
-        end
+    return K.closestEnemy(range)
+end
+
+-- ==================== KILL AURA ====================
+local auraConn = nil
+function S.startKillAura()
+    if auraConn then auraConn:Disconnect() end
+    auraConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.KillAura then return end
+        local my = K.getHRP()
+        if not my then return end
+        local enemies = K.getEnemiesInRange(K.CFG.AuraRange)
+        if #enemies == 0 then return end
+        local t = enemies[1]
+        local targetPos = t.hrp.Position
+        my.CFrame = CFrame.new(targetPos + (targetPos - my.Position).Unit * 2, targetPos)
+        task.wait(0.02)
+        K.m1()
     end)
 end
 
-function S.toggleInfJump(on)
-    if S.ijConn then S.ijConn:Disconnect() S.ijConn = nil end
-    if not on then return end
-    S.ijConn = K.Services.UIS.JumpRequest:Connect(function()
-        local h = K.getHum()
-        if h and K.CFG.InfJump then
-            h:ChangeState(Enum.HumanoidStateType.Jumping)
-        end
-    end)
+function S.stopKillAura()
+    if auraConn then auraConn:Disconnect() auraConn = nil end
 end
 
-function S.startFly()
-    local my = K.getHRP()
-    if not my then return end
-    S.flyVel = Vector3.zero
-    S.flyBV = Instance.new("BodyVelocity")
-    S.flyBV.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-    S.flyBV.Velocity = Vector3.zero
-    S.flyBV.Parent = my
-    S.flyBG = Instance.new("BodyGyro")
-    S.flyBG.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
-    S.flyBG.P = 2000
-    S.flyBG.D = 100
-    S.flyBG.Parent = my
-    S.flyConn = K.Services.RunService.RenderStepped:Connect(function()
-        if not K.CFG.Fly then return end
-        local h = K.getHRP()
-        if not h then return end
+-- ==================== AIMBOT ====================
+local aimConn = nil
+function S.startAimbot()
+    if aimConn then aimConn:Disconnect() end
+    aimConn = K.Services.RunService.RenderStepped:Connect(function()
+        if not K.CFG.Aimbot then return end
         local cam = K.Services.Workspace.CurrentCamera
-        local hm = K.getHum()
-        if not cam or not hm then return end
-        local tv = Vector3.zero
-        if hm.MoveDirection.Magnitude > 0.08 then
-            local cl = cam.CFrame:VectorToObjectSpace(hm.MoveDirection)
-            local fw = -cl.Z
-            local st = cl.X
-            if math.abs(fw) > 0.05 or math.abs(st) > 0.05 then
-                tv = (cam.CFrame.LookVector * fw + cam.CFrame.RightVector * st).Unit * K.CFG.FlySpeed * math.min(hm.MoveDirection.Magnitude, 1)
-            end
+        if not cam then return end
+        local target = getBestTarget(K.CFG.AimbotMode, K.CFG.AimbotFOV or 360)
+        if target then
+            cam.CFrame = CFrame.new(cam.CFrame.Position, target.hrp.Position)
         end
-        if not K.Services.UIS.TouchEnabled then
-            if K.Services.UIS:IsKeyDown(Enum.KeyCode.Space) then
-                tv += Vector3.new(0, K.CFG.FlySpeed, 0)
-            end
-            if K.Services.UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
-                tv -= Vector3.new(0, K.CFG.FlySpeed, 0)
-            end
-        end
-        if tv.Magnitude < 0.5 then tv = Vector3.zero end
-        S.flyVel = S.flyVel:Lerp(tv, K.CFG.FlySmooth)
-        if S.flyVel.Magnitude < 0.1 then S.flyVel = Vector3.zero end
-        S.flyBV.Velocity = S.flyVel
-        S.flyBG.CFrame = CFrame.new(h.Position, h.Position + Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z))
     end)
 end
 
-function S.stopFly()
-    if S.flyBV then S.flyBV:Destroy() S.flyBV = nil end
-    if S.flyBG then S.flyBG:Destroy() S.flyBG = nil end
-    if S.flyConn then S.flyConn:Disconnect() S.flyConn = nil end
-    S.flyVel = Vector3.zero
+function S.stopAimbot()
+    if aimConn then aimConn:Disconnect() aimConn = nil end
 end
 
-function S.toggleNoclip(on)
-    if S.noclipConn then S.noclipConn:Disconnect() S.noclipConn = nil end
+-- ==================== AUTO PARRY / BLOCK / COUNTER ====================
+local parryConn = nil
+local blockConn = nil
+local counterConn = nil
+
+function S.startAutoParry()
+    if parryConn then parryConn:Disconnect() end
+    parryConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.AutoParry then return end
+        for _, e in ipairs(K.getEnemiesInRange(12)) do
+            local animator = e.char:FindFirstChild("Animator")
+            if animator then
+                for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+                    local n = tr.Animation.Name:lower()
+                    if n:find("punch") or n:find("m1") or n:find("attack") then
+                        K.key(Enum.KeyCode.F)
+                        task.wait(0.05)
+                        break
+                    end
+                end
+            end
+        end
+    end)
+end
+
+function S.startAutoBlock()
+    if blockConn then blockConn:Disconnect() end
+    blockConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.AutoBlock then return end
+        if K.closestEnemy(15) then
+            pcall(function()
+                K.Services.VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
+            end)
+        end
+    end)
+end
+
+function S.startAutoCounter()
+    if counterConn then counterConn:Disconnect() end
+    counterConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.AutoCounter then return end
+        if K.closestEnemy(10) then
+            K.m1()
+            task.wait(0.1)
+        end
+    end)
+end
+
+function S.stopAutoParry()
+    if parryConn then parryConn:Disconnect() parryConn = nil end
+end
+
+function S.stopAutoBlock()
+    if blockConn then blockConn:Disconnect() blockConn = nil end
+end
+
+function S.stopAutoCounter()
+    if counterConn then counterConn:Disconnect() counterConn = nil end
+end
+
+-- ==================== AUTO EVADE ====================
+local evadeConn = nil
+function S.startAutoEvade()
+    if evadeConn then evadeConn:Disconnect() end
+    evadeConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.AutoEvade then return end
+        for _, e in ipairs(K.getEnemiesInRange(K.CFG.EvadeRange or 8)) do
+            local animator = e.char:FindFirstChild("Animator")
+            if animator then
+                for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+                    local n = tr.Animation.Name:lower()
+                    if n:find("punch") or n:find("m1") or n:find("attack") then
+                        K.key(Enum.KeyCode.Q)
+                        task.wait(0.15)
+                        break
+                    end
+                end
+            end
+        end
+    end)
+end
+
+function S.stopAutoEvade()
+    if evadeConn then evadeConn:Disconnect() evadeConn = nil end
+end
+
+-- ==================== INSTINTO SUPERIOR ====================
+local instinctConn = nil
+function S.startInstinct()
+    if instinctConn then instinctConn:Disconnect() end
+    instinctConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.Instinct then return end
+        for _, e in ipairs(K.getEnemiesInRange(20)) do
+            local animator = e.char:FindFirstChild("Animator")
+            if animator then
+                for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+                    local n = tr.Animation.Name:lower()
+                    if n:find("punch") or n:find("m1") or n:find("attack") or n:find("ultimate") then
+                        local my = K.getHRP()
+                        if my then
+                            local dir = (my.Position - e.hrp.Position).Unit
+                            local perp = dir:Cross(Vector3.new(0, 1, 0)).Unit
+                            my.CFrame = my.CFrame + perp * 8
+                            K.key(Enum.KeyCode.Q)
+                            task.wait(0.08)
+                        end
+                        break
+                    end
+                end
+            end
+        end
+    end)
+end
+
+function S.stopInstinct()
+    if instinctConn then instinctConn:Disconnect() instinctConn = nil end
+end
+
+-- ==================== AUTO COMBO ====================
+local comboConn = nil
+function S.startAutoCombo()
+    if comboConn then comboConn:Disconnect() end
+    comboConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.AutoCombo then return end
+        local my = K.getHRP()
+        local e = K.closestEnemy(9)
+        if not my or not e then return end
+        my.CFrame = CFrame.new(e.hrp.Position - e.hrp.CFrame.LookVector * 3 + Vector3.new(0, 2, 0), e.hrp.Position)
+        task.wait(0.04)
+        for _ = 1, 3 do K.m1() task.wait(0.18) end
+        K.holdM1(0.3)
+        task.wait(0.2)
+    end)
+end
+
+function S.stopAutoCombo()
+    if comboConn then comboConn:Disconnect() comboConn = nil end
+end
+
+-- ==================== HITBOX EXPANDER ====================
+local hitboxConn = nil
+function S.toggleHitbox(on)
+    if hitboxConn then hitboxConn:Disconnect() hitboxConn = nil end
     if not on then return end
-    S.noclipConn = K.Services.RunService.Stepped:Connect(function()
-        if not K.CFG.Noclip then return end
+    hitboxConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.Hitbox then return end
+        for _, e in ipairs(K.getEnemiesInRange(500)) do
+            for _, p in ipairs(e.char:GetDescendants()) do
+                if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+                    p.Size = Vector3.new(K.CFG.HitboxSize, K.CFG.HitboxSize, K.CFG.HitboxSize)
+                    p.Transparency = 0.4
+                    p.CanCollide = false
+                end
+            end
+        end
+    end)
+end
+
+-- ==================== DESYNC ====================
+local desyncConn = nil
+function S.toggleDesync(on)
+    if desyncConn then desyncConn:Disconnect() desyncConn = nil end
+    if not on then
         local c = K.LocalPlayer.Character
         if c then
             for _, p in ipairs(c:GetDescendants()) do
-                if p:IsA("BasePart") then p.CanCollide = false end
+                if p:IsA("BasePart") then
+                    p.Transparency = 0
+                    p.CanCollide = true
+                end
+            end
+        end
+        return
+    end
+    desyncConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.Desync then return end
+        local c = K.LocalPlayer.Character
+        if not c then return end
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.Transparency = 1
+                p.CanCollide = false
             end
         end
     end)
 end
 
-local SECRET_LOCATIONS = {
-    ["Black Box (Death Counter / Atomic Slash)"] = Vector3.new(500, 100, 0),
-    ["Destructive Cyborg Arms (East Void)"] = Vector3.new(800, 50, 0),
-    ["Mountain Opening (North Boundary)"] = Vector3.new(0, 300, -800),
-    ["Under Map (Tunnels)"] = Vector3.new(0, -100, 0),
-}
-
-function S.tpSecret(name)
-    local pos = SECRET_LOCATIONS[name]
-    if pos then
-        local my = K.getHRP()
-        if my then
-            my.CFrame = CFrame.new(pos)
-            K.notify("Kovak HUB", "TP: " .. name, 2)
+-- ==================== UNDER ENEMY ====================
+local underBP = nil
+local underConn = nil
+function S.startUnderEnemy()
+    if underBP then underBP:Destroy() end
+    if underConn then underConn:Disconnect() end
+    local my = K.getHRP()
+    if not my then return end
+    underBP = Instance.new("BodyPosition")
+    underBP.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    underBP.D = 900
+    underBP.P = 15000
+    underBP.Parent = my
+    underConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.UnderEnemy then
+            if underBP then underBP:Destroy() underBP = nil end
+            if underConn then underConn:Disconnect() underConn = nil end
+            return
         end
-    end
+        local e = K.closestEnemy(70)
+        if not e then return end
+        local base = e.hrp.Position
+        if K.CFG.UnderBehind then base = base - e.hrp.CFrame.LookVector * 3 end
+        underBP.Position = Vector3.new(base.X, base.Y - K.CFG.UnderDist, base.Z)
+    end)
+end
+
+function S.stopUnderEnemy()
+    if underBP then underBP:Destroy() underBP = nil end
+    if underConn then underConn:Disconnect() underConn = nil end
+end
+
+-- ==================== AUTO FARM ====================
+local farmConn = nil
+function S.startAutoFarm()
+    if farmConn then farmConn:Disconnect() end
+    farmConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.AutoFarm then return end
+        local my = K.getHRP()
+        if not my then return end
+        local target
+        if K.CFG.AutoFarmMode == "Lowest HP" then
+            target = K.getLowestHpEnemy(100)
+        else
+            target = K.closestEnemy(100)
+        end
+        if not target then return end
+        local base = target.hrp.Position
+        if K.CFG.AutoFarmBehind then base = base - target.hrp.CFrame.LookVector * 3 end
+        my.CFrame = CFrame.new(Vector3.new(base.X, base.Y - K.CFG.AutoFarmDepth, base.Z), base)
+        if K.CFG.AutoFarmInvis then
+            for _, p in ipairs(K.LocalPlayer.Character:GetDescendants()) do
+                if p:IsA("BasePart") then p.Transparency = 1 end
+            end
+        end
+        task.wait(0.05)
+        K.m1()
+    end)
+end
+
+function S.stopAutoFarm()
+    if farmConn then farmConn:Disconnect() farmConn = nil end
+end
+
+-- ==================== AUTO KILL ====================
+local autoKillConn = nil
+function S.startAutoKill()
+    if autoKillConn then autoKillConn:Disconnect() end
+    autoKillConn = K.Services.RunService.Heartbeat:Connect(function()
+        if not K.CFG.AutoKill then return end
+        local my = K.getHRP()
+        if not my then return end
+        local target = K.closestEnemy(K.CFG.AutoKillRange)
+        if target then
+            my.CFrame = CFrame.new(target.hrp.Position + Vector3.new(0, 2, 0), target.hrp.Position)
+            task.wait(0.05)
+            K.m1()
+            task.wait(0.15)
+        end
+    end)
+end
+
+function S.stopAutoKill()
+    if autoKillConn then autoKillConn:Disconnect() autoKillConn = nil end
 end
 
 return S

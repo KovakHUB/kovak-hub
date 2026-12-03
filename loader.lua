@@ -1,4 +1,4 @@
--- Kovak HUB v13 - Loader
+-- Kovak HUB v14 - Loader
 -- GitHub: KovakHUB/kovak-hub
 
 local BASE_URL = "https://raw.githubusercontent.com/KovakHUB/kovak-hub/main/"
@@ -10,7 +10,7 @@ local MODULES = {
     "techs",
     "troll",
     "executor",
-    "ui" -- UI por último
+    "ui"
 }
 
 local loaded = {}
@@ -37,4 +37,4 @@ if shared.Kovak then
     if shared.Kovak.init then shared.Kovak.init() end
 end
 
-print("[Kovak HUB] v13 carregado | KovakHUB/kovak-hub | Classes: FREE | PREMIUM | VIP | ADMIN | EXECUTOR")
+print("[Kovak HUB] v14 carregado | KovakHUB/kovak-hub")

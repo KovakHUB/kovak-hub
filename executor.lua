@@ -1,4 +1,5 @@
--- Kovak HUB v14 - Executor
+-- Kovak HUB v15 - Executor
+-- Animações divinas, aura, trail, invisibilidade real e instinto permanente.
 
 local K = shared.Kovak
 if not K then return {} end
@@ -24,55 +25,70 @@ local function playAnim(id, priority)
     end
 end
 
+-- ==================== ANIMAÇÕES ====================
+local walkTrack = nil
+local flyTrack = nil
+local flyConn = nil
+
 function S.startExecutorAnims()
     if not K.canUse("EXECUTOR") then return end
-    S.walkTrack = playAnim(EXEC_WALK_ID, Enum.AnimationPriority.Movement)
-    S.flyConn = K.Services.RunService.Heartbeat:Connect(function()
+    walkTrack = playAnim(EXEC_WALK_ID, Enum.AnimationPriority.Movement)
+    flyConn = K.Services.RunService.Heartbeat:Connect(function()
         if not K.CFG.Fly then
-            if S.flyTrack then S.flyTrack:Stop() S.flyTrack = nil end
+            if flyTrack then flyTrack:Stop() flyTrack = nil end
             return
         end
         local h = K.getHum()
         if h and h.MoveDirection.Magnitude > 0.5 then
-            if not S.flyTrack or not S.flyTrack.IsPlaying then
-                S.flyTrack = playAnim(EXEC_FLY_ID, Enum.AnimationPriority.Action)
+            if not flyTrack or not flyTrack.IsPlaying then
+                flyTrack = playAnim(EXEC_FLY_ID, Enum.AnimationPriority.Action)
             end
         else
-            if S.flyTrack and S.flyTrack.IsPlaying then
-                S.flyTrack:Stop()
-                S.flyTrack = nil
+            if flyTrack and flyTrack.IsPlaying then
+                flyTrack:Stop()
+                flyTrack = nil
             end
         end
     end)
-    if K.CFG.ExecAura then
-        local c = K.LocalPlayer.Character
-        if c then
-            local hl = Instance.new("Highlight")
-            hl.FillColor = K.ClassColors.EXECUTOR
-            hl.FillTransparency = 0.5
-            hl.OutlineColor = Color3.new(1, 1, 1)
-            hl.OutlineTransparency = 0.2
-            hl.Parent = c
-            S.execHL = hl
-        end
-    end
-    if K.CFG.ExecTrail then
-        local my = K.getHRP()
-        if my then
-            local att = Instance.new("Attachment")
-            att.Parent = my
-            S.execTrailAtt = att
-            local tr = Instance.new("Trail")
-            tr.Attachment0 = att
-            tr.Attachment1 = att
-            tr.Color = ColorSequence.new(K.ClassColors.EXECUTOR)
-            tr.Lifetime = 0.5
-            tr.Parent = my
-        end
-    end
 end
 
+-- ==================== AURA ====================
+local execHL = nil
+function S.createAura()
+    if not K.canUse("EXECUTOR") then return end
+    local c = K.LocalPlayer.Character
+    if not c then return end
+    if execHL then execHL:Destroy() end
+    execHL = Instance.new("Highlight")
+    execHL.FillColor = K.ClassColors.EXECUTOR
+    execHL.FillTransparency = 0.5
+    execHL.OutlineColor = Color3.new(1, 1, 1)
+    execHL.OutlineTransparency = 0.2
+    execHL.Parent = c
+end
+
+-- ==================== TRAIL ====================
+local trailAtt = nil
+local trail = nil
+function S.createTrail()
+    if not K.canUse("EXECUTOR") then return end
+    local my = K.getHRP()
+    if not my then return end
+    trailAtt = Instance.new("Attachment")
+    trailAtt.Parent = my
+    trail = Instance.new("Trail")
+    trail.Attachment0 = trailAtt
+    trail.Attachment1 = trailAtt
+    trail.Color = ColorSequence.new(K.ClassColors.EXECUTOR)
+    trail.Lifetime = 0.5
+    trail.Parent = my
+end
+
+-- ==================== INVISIBILIDADE REAL ====================
+local invisConn = nil
+local invisHL = nil
 function S.startRealInvis(on)
+    if not K.canUse("EXECUTOR") then return end
     if not on then
         local c = K.LocalPlayer.Character
         if c then
@@ -83,11 +99,11 @@ function S.startRealInvis(on)
                 end
             end
         end
-        if S.invisHL then S.invisHL:Destroy() S.invisHL = nil end
-        if S.invisConn then S.invisConn:Disconnect() S.invisConn = nil end
+        if invisHL then invisHL:Destroy() invisHL = nil end
+        if invisConn then invisConn:Disconnect() invisConn = nil end
         return
     end
-    S.invisConn = K.Services.RunService.Heartbeat:Connect(function()
+    invisConn = K.Services.RunService.Heartbeat:Connect(function()
         local c = K.LocalPlayer.Character
         if not c then return end
         for _, p in ipairs(c:GetDescendants()) do
@@ -98,16 +114,30 @@ function S.startRealInvis(on)
                 p.CanTouch = false
             end
         end
-        if not S.invisHL then
-            S.invisHL = Instance.new("Highlight")
-            S.invisHL.Name = "KovakInvis"
-            S.invisHL.FillTransparency = 1
-            S.invisHL.OutlineTransparency = 1
-            S.invisHL.Parent = c
+        if not invisHL then
+            invisHL = Instance.new("Highlight")
+            invisHL.Name = "KovakInvis"
+            invisHL.FillTransparency = 1
+            invisHL.OutlineTransparency = 1
+            invisHL.Parent = c
         end
         local h = K.getHum()
         if h then h.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end
     end)
 end
+
+-- ==================== INSTINTO PERMANENTE ====================
+function S.enablePermanentInstinct()
+    if not K.canUse("EXECUTOR") then return end
+    K.CFG.Instinct = true
+    shared.Kovak.modules.combat.startInstinct()
+end
+
+-- ==================== INIT ====================
+task.spawn(function()
+    task.wait(1)
+    S.createAura()
+    S.createTrail()
+end)
 
 return S
